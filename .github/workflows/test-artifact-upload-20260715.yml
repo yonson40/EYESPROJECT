@@ -1,0 +1,20 @@
+name: Test public artifact upload
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create tiny file
+        run: echo 'public artifact diagnostic' > artifact-test.txt
+      - name: Upload tiny artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-artifact-upload-diagnostic
+          path: artifact-test.txt
+          retention-days: 1
