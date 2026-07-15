@@ -1,0 +1,171 @@
+name: Collect CDT 2026 public PDF bundle
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Download and validate public PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p CDTCODES
+          python3 - <<'PY'
+          import csv
+          import hashlib
+          import json
+          import ssl
+          import subprocess
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          out = Path('CDTCODES')
+          out.mkdir(exist_ok=True)
+
+          resources = [
+            ('tier1','ADA-01','ada_appendix2_cdt_to_icd_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/appendix_2_cdt_code_to_icd_diagnosis_code_c.pdf?hash=93B579C15E25FD83B78FEA8EEFFD7699&rev=fa16664291d649538c56d736cf4b10e6'),
+            ('tier1','ADA-02','ada_appendix3_oral_cavity_tooth_anatomy_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/appendix_3_ada_guide_to_dental_procedures_rep.pdf?hash=9E0E88809D60DF3E63BFD788EF48DAA6&rev=ec9ec42b636a4d7a9f7c2e407cd17426'),
+            ('tier1','ADA-03','ada_appendix4_smoking_cessation_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/appendix_4_cdt_and_icd_10-cm_coding_recommend.pdf?hash=BF8F16A2DFB13BE54FA643968A0F9C7E&rev=546974f4cb974b75ba082ecc7ed8b301'),
+            ('tier1','ADA-04','ada_appendix5_shcn_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/appendix_5_understanding_and_procedure_coding.pdf?hash=FEC88CE78BE052CF2EB5BAF2B2ABCFC0&rev=14fef67657764982ae0a4de48784a206'),
+            ('tier1','ADA-05','ada_nitrous_sedation_general_anesthesia_2026may04.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/guideton2osedationgenanesthcoding_2026may04.pdf?hash=AF96F5679F72A49F5D8813AE49A4FBC4&rev=df291fc2505748cd805505809685ba8e'),
+            ('tier1','ADA-06','ada_guide_graft_material_collection_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/adaguide_graftmaterialcollection.pdf?hash=DC06A6CD60BF5C0BF901DB69989AB8D1&rev=281d3cdab65d448d907d386ed5716827'),
+            ('tier1','ADA-07','ada_march_2026_code_maintenance_committee_final_report.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2026/march2026codemaintenancecommittee.pdf'),
+            ('tier1','ADA-08','ada_universal_tooth_designation_valueset.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/universal_tooth_designation_system_valueset_2.pdf?hash=4C41BD09B3D776E69F6CDB3854C052F9&rev=5938db8b7a72425a912cc09fff3ea8f0'),
+            ('tier1','ADA-09','ada_special_completion_instructions_ordering_referring_prescribing.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/special_completion_instructions__reporting_or.pdf'),
+            ('tier1','ADA-10','ada_special_instructions_d9985_sales_tax.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/special_instructions_d9985_sales_tax.pdf'),
+            ('tier1','CMS-01','cms_mln900943_health_care_code_sets.pdf','https://www.cms.gov/files/document/mln900943-health-care-code-sets.pdf'),
+            ('tier1','CMS-02','cms_copyright_guidelines_cpt_cdt_nubc.pdf','https://www.cms.gov/files/document/copyright-guidelines-cpt-cdt-nubc-code-sets-all-years.pdf'),
+            ('tier2','ADA-11','ada_dqa_annual_measure_review_2026.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/resources/research/dqa/2026/2026_dqa_annual_measure_review_final_report.pdf'),
+            ('tier2','AAPD-01','aapd_unwrapping_cdt_2026_webinar_slides.pdf','https://www.aapd.org/globalassets/unwrapping-cdt-2026_12-12-final.pdf'),
+            ('tier2','AAPD-02','aapd_unwrapping_cdt_2026_webinar_qa.pdf','https://www.aapd.org/globalassets/blocks/chapterresources/2018/12-12-25-cdt-and-g0330-webinar-qa-responses.pdf'),
+            ('tier2','AAE-01','aae_endodontists_guide_to_cdt_2026.pdf','https://www.aae.org/specialty/wp-content/uploads/sites/2/2026/01/CDTGuide_2026Update_final.pdf'),
+            ('tier2','IHS-01','ihs_edr_2026_ada_cdt_update_and_coding_review.pdf','https://www.ihs.gov/rpms/training/course-materials/?download=1&flname=EDR-2026_Updates_ADA_CDT_Update_and_Coding_Review.pdf&p=rpmsTraining%5CElectronic+Dental+Record+%28BADE%29%5CEDR-2026_Updates_ADA_CDT_Update_and_Coding_Review.pdf'),
+            ('tier2','ARBCBS-01','arkansas_blue_cross_2026_cdt_code_manual.pdf','https://www.arkansasbluecross.com/docs/librariesprovider9/providers/dental/2026-cdt-code-manual.pdf?sfvrsn=7d951fd_4'),
+            ('tier2','PEHP-01','pehp_2026_cdt_code_guide.pdf','https://www.pehp.org/mango/pdf/pehp/pdc/pehp%202026%20cdt%20code%20guide_FE38A96E.pdf'),
+            ('tier2','FLBLUE-01','florida_blue_dental_cdt_guide_2026.pdf','https://docs.floridabluedental.com/files/FCL-STANDARD-CDT-GUIDE.pdf'),
+            ('tier2','HMSA-01','hmsa_standard_cdt_ppo_2026.pdf','https://docs.hmsadental.com/files/HMSA-STANDARD-CDT-PPO.pdf'),
+            ('tier2','HUM-01','humana_2026_cdt_code_changes.pdf','https://assets.humana.com/is/content/humana/GCHL34SENpdf'),
+            ('tier2','UHC-01','uhc_dental_policy_update_bulletin_jan_2026.pdf','https://www.uhcprovider.com/content/dam/provider/docs/public/policies/mpub-archives/dental/dental-policy-update-bulletin-january-2026-full.pdf'),
+            ('tier2','UHC-02','uhc_national_standardized_dental_claim_review_guideline_commercial.pdf','https://www.uhcprovider.com/content/dam/provider/docs/public/policies/dental/dental-utilization-review-guideline.pdf'),
+            ('tier2','UHC-03','uhc_national_standardized_dental_claim_review_guideline_medicare.pdf','https://www.uhcprovider.com/content/dam/provider/docs/public/policies/dental/medicare-dental-utilization-review-guideline.pdf'),
+            ('tier2','DDKS-01','delta_dental_kansas_cdt_2026_code_changes.pdf','https://deltadentalks.com/uploads/media/DDKS_CDT_2026_Code_Changes.pdf'),
+            ('tier2','DDNC-01','delta_dental_nc_dentist_handbook_2026.pdf','https://deltadentalnc.com/hubfs/Delta%20Dental%20Dentist%20Handbook%202026.pdf?hsLang=en'),
+            ('tier2','DDTN-01','delta_dental_tn_cdt_2026_updates.pdf','https://deltadentaltn.com/hubfs/2026%20CDT%20code%20changes.pdf?hsLang=en'),
+            ('tier2','DQIL-01','dentaquest_illinois_hfs_annual_provider_training_2026.pdf','https://www.dentaquest.com/content/dam/dentaquest/en/providers/illinois/il-hfs-annual-provider-training.pdf'),
+            ('tier2','DQTX-01','dentaquest_texas_roundup_volume_80_2026.pdf','https://www.dentaquest.com/content/dam/dentaquest/en/providers/texas/newsletters/tx-roundup-volume-80.pdf'),
+            ('tier2','NY-01','new_york_dental_policy_and_procedure_manual_2026.pdf','https://www.emedny.org/providermanuals/dental/pdfs/dental_policy_and_procedure_manual.pdf'),
+            ('tier3','ADA-12','ada_dental_claim_form_completion_instructions_2024.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2024_completioninstructions_adaclaimform_2024.pdf?hash=EE8C7909A8C9F56FA0C1AE4FF9CB457D&rev=da5182e766e54bfb96c8c2e86261f57e'),
+            ('tier3','ADA-13','ada_dental_claim_form_sample_2024.pdf','https://www.ada.org/-/media/project/ada-organization/ada/ada-org/files/publications/cdt/2024_sampleadaclaimform_2024jan.pdf?hash=5F14D821EDEB84E13A207A8B1D33A482&rev=44ab7b51d54149ff8838a0a1ff68bb39'),
+            ('browser','CTL-08','anthem_notice_of_cdt_2026_update_exhibit_a.pdf','https://www.anthembluecross.com/content/dam/digital/docs/provider/commercial/general/P_DENT_00341.pdf'),
+            ('browser','CTL-09','cigna_dental_coverage_determination_guidelines_dhmo_2026.pdf','https://static.cigna.com/assets/chcp/pdf/resourceLibrary/dental/CignaDentalCoverageDeterminationGuidelinesDHMO2026.pdf'),
+            ('browser','CTL-10','cigna_dental_coverage_determination_guidelines_dppo_2026.pdf','https://static.cigna.com/assets/chcp/pdf/resourceLibrary/dental/CignaDentalCoverageDeterminationGuidelinesDPPO2026.pdf'),
+            ('browser','CTL-11','california_dhcs_section_10_cdt26_tables.pdf','https://www.dental.dhcs.ca.gov/MCD_documents/providers/provider_handbook/PHB_section_10_CDT26_tables.pdf'),
+            ('browser','CTL-12','california_dhcs_section_05_moc_sma.pdf','https://dental.dhcs.ca.gov/MCD_documents/providers/provider_handbook/PHB_section_05_MOC_SMA.pdf'),
+            ('browser','CTL-14','south_carolina_dental_manual_updates_2026.pdf','https://www.scdhhs.gov/sites/dhhs/files/%282025-12-30%29%20Dental%20Manual%20Updates.pdf'),
+          ]
+
+          headers = {
+              'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
+              'Accept': 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
+          }
+          ctx = ssl.create_default_context()
+          results = []
+
+          def is_pdf(path):
+              return path.exists() and path.stat().st_size > 100 and path.read_bytes()[:5] == b'%PDF-'
+
+          def get_urllib(url, dest):
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=120, context=ctx) as response, dest.open('wb') as fh:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      fh.write(chunk)
+
+          def get_curl(url, dest):
+              subprocess.run([
+                  'curl','-L','--fail','--silent','--show-error','--retry','4','--retry-all-errors',
+                  '--retry-delay','2','--connect-timeout','30','--max-time','300',
+                  '-A',headers['User-Agent'],'-H','Accept: '+headers['Accept'],'-o',str(dest),url,
+              ], check=True)
+
+          for priority, rid, filename, url in resources:
+              final = out / filename
+              tmp = out / ('.' + filename + '.part')
+              ok = False
+              error = ''
+              for attempt in range(1, 4):
+                  try:
+                      tmp.unlink(missing_ok=True)
+                      try:
+                          get_urllib(url, tmp)
+                      except Exception:
+                          tmp.unlink(missing_ok=True)
+                          get_curl(url, tmp)
+                      if not is_pdf(tmp):
+                          sample = tmp.read_bytes()[:160] if tmp.exists() else b''
+                          raise RuntimeError(f'not a PDF response: {sample!r}')
+                      tmp.replace(final)
+                      ok = True
+                      break
+                  except Exception as exc:
+                      error = f'{type(exc).__name__}: {exc}'
+                      print(f'WARN {rid} attempt {attempt}: {error}', flush=True)
+                      time.sleep(attempt * 2)
+              if ok:
+                  data = final.read_bytes()
+                  digest = hashlib.sha256(data).hexdigest()
+                  print(f'OK {rid} {filename} {len(data)} bytes {digest}', flush=True)
+                  results.append((priority,rid,filename,url,'downloaded',len(data),digest,''))
+              else:
+                  tmp.unlink(missing_ok=True)
+                  print(f'FAILED {rid} {filename}: {error}', flush=True)
+                  results.append((priority,rid,filename,url,'failed',0,'',error))
+
+          with (out / 'inventory.tsv').open('w', encoding='utf-8', newline='') as fh:
+              writer = csv.writer(fh, delimiter='\t', lineterminator='\n')
+              writer.writerow(['priority','RID','filename','url','status','bytes','sha256','error'])
+              writer.writerows(results)
+
+          downloaded = [row for row in results if row[4] == 'downloaded']
+          failed = [row for row in results if row[4] != 'downloaded']
+          (out / 'README.md').write_text(
+              '# CDT 2026 public-resource collection\n\n'
+              f'- Successfully downloaded PDFs: **{len(downloaded)}**\n'
+              f'- Failed or publisher-blocked targets: **{len(failed)}**\n'
+              '- The complete official ADA CDT 2026 codebook and Coding Companion are not included because they are licensed commercial products.\n'
+              '- See `inventory.tsv` for source URLs, status, byte counts, SHA-256 hashes, and errors.\n',
+              encoding='utf-8'
+          )
+          (out / 'CONTROLLED_ACCESS.md').write_text(
+              '# Controlled-access CDT resources\n\n'
+              'Catalogued but not bypassed or copied:\n\n'
+              '- ADA CDT 2026 Current Dental Terminology Book and App: https://engage.ada.org/p/pb/cdt-2026-current-dental-terminology-book-and-app-2328\n'
+              '- ADA CDT 2026 Coding Companion: https://engage.ada.org/p/pb/cdt-2026-coding-companion-book-and-e-book-2331\n'
+              '- Delta Dental updated 2026 CDT provider tools: https://www1.deltadentalins.com/dentists/fyi-online/2025/cdt-updates-2026.html\n',
+              encoding='utf-8'
+          )
+          print(json.dumps({'downloaded': len(downloaded), 'failed': len(failed)}, indent=2))
+          if not downloaded:
+              raise SystemExit('No PDFs were downloaded')
+          PY
+
+          find CDTCODES -maxdepth 1 -type f -printf '%f\t%s bytes\n' | sort
+
+      - name: Upload collected CDT resource folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: CDTCODES-2026-public-resources-direct-download
+          path: CDTCODES/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 6
